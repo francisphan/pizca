@@ -189,22 +189,34 @@ async function keepAwake() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (cook && document.visibilityState === 'visible') keepAwake();
+  if (!story.hidden && document.visibilityState === 'visible') keepAwake();
 });
 
 function openCook(r, index) {
   if (!cook || cook.recipe !== r) {
     timers.clear();
     cook = { recipe: r, slides: slidesFor(r), index: 0 };
-    keepAwake();
   }
   cook.index = Math.min(Math.max(index, 0), cook.slides.length - 1);
+  if (story.hidden) {
+    keepAwake();
+    setBehindInert(true);
+  }
   story.hidden = false;
   document.body.style.overflow = 'hidden';
   drawSlide();
 }
 
+/** Keep the keyboard out of the page while cook mode covers it. */
+function setBehindInert(on) {
+  for (const el of document.querySelectorAll('.masthead, main')) el.inert = on;
+}
+
 function closeCook() {
+  if (!story.hidden) {
+    setBehindInert(false);
+    document.getElementById('cook').focus({ preventScroll: true });
+  }
   story.hidden = true;
   document.body.style.overflow = '';
   wake?.release?.();
@@ -255,6 +267,7 @@ function drawSlide() {
         : '<button type="button" class="next" data-next>Next</button>'}
     </div>
     <p class="hint">Tap left or right, swipe, or use the arrow keys.</p>`;
+  story.focus(); // the button that had focus was just replaced, or is behind cook mode
   drawTimers();
 }
 
@@ -273,15 +286,27 @@ function drawTimers() {
         : `${t.paused ? '▶' : '❚❚'} ${clock(timerLeft(t))}`;
   }
   const tray = story.querySelector('.tray');
-  tray.innerHTML = [...timers.entries()]
-    .filter(([i]) => i !== cook.index)
-    .map(
-      ([i, t]) => `<span class="chip${t.done ? ' done' : t.paused ? ' paused' : ''}">
-        <button type="button" class="go" data-goto="${i}">${esc(t.label)} ${t.done ? 'done' : clock(timerLeft(t))}</button>
-        <button type="button" data-dismiss="${i}" aria-label="${t.done ? 'Dismiss' : 'Cancel'} ${esc(t.label)} timer">✕</button>
+  const others = [...timers.entries()].filter(([i]) => i !== cook.index);
+  // Rebuild the chips only when a timer comes or goes: replacing a button on every
+  // tick would drop its focus and any click in progress.
+  const shown = others.map(([i]) => i).join();
+  if (tray.dataset.shown !== shown) {
+    tray.dataset.shown = shown;
+    tray.innerHTML = others
+      .map(
+        ([i]) => `<span>
+        <button type="button" class="go" data-goto="${i}"></button>
+        <button type="button" data-dismiss="${i}">✕</button>
       </span>`,
-    )
-    .join('');
+      )
+      .join('');
+  }
+  others.forEach(([, t], k) => {
+    const chip = tray.children[k];
+    chip.className = `chip${t.done ? ' done' : t.paused ? ' paused' : ''}`;
+    chip.querySelector('.go').textContent = `${t.label} ${t.done ? 'done' : clock(timerLeft(t))}`;
+    chip.querySelector('[data-dismiss]').setAttribute('aria-label', `${t.done ? 'Dismiss' : 'Cancel'} ${t.label} timer`);
+  });
 }
 
 story.addEventListener('click', (e) => {
